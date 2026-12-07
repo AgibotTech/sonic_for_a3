@@ -2781,6 +2781,19 @@ int main(int argc, char** argv) {
     teleop_wait_log_reason.clear();
   };
 
+  auto arm_teleop_transition = [&]() noexcept {
+    token_transition_remaining = token_transition_ticks;
+    if (!encoder_decoder_mode && raw_action_valid &&
+        token_transition_ticks > 0) {
+      source_switch_raw_action = raw_action;
+      source_switch_raw_action_valid = true;
+      action_transition_remaining = token_transition_ticks;
+    } else {
+      source_switch_raw_action_valid = false;
+      action_transition_remaining = 0;
+    }
+  };
+
   auto reset_teleop_source_runtime =
       [&](a3_deploy::A3EncoderSource source) {
     teleop_running_started = false;
@@ -2801,16 +2814,7 @@ int main(int argc, char** argv) {
       teleop_hold_valid = false;
       teleop_yaw_offset_valid = false;
     }
-    obs_builder.Reset();
-    token_transition_remaining = token_transition_ticks;
-    if (!encoder_decoder_mode && raw_action_valid &&
-        token_transition_ticks > 0) {
-      source_switch_raw_action = raw_action;
-      source_switch_raw_action_valid = true;
-      action_transition_remaining = token_transition_ticks;
-    } else {
-      action_transition_remaining = 0;
-    }
+    arm_teleop_transition();
   };
 
   auto reset_all_teleop_runtime = [&]() {
@@ -2827,6 +2831,11 @@ int main(int argc, char** argv) {
     smpl_stale_latest_update_ns = 0;
     smpl_yaw_offset_valid = false;
     teleop_fallback_yaw_offset_valid = false;
+    previous_token_valid = false;
+    token_transition_remaining = 0;
+    raw_action_valid = false;
+    source_switch_raw_action_valid = false;
+    action_transition_remaining = 0;
     clear_teleop_wait_log();
   };
 
@@ -3228,7 +3237,6 @@ int main(int argc, char** argv) {
               }
               smpl_running_started = false;
             }
-            obs_builder.Reset();
           }
         }
       }
@@ -3340,8 +3348,6 @@ int main(int argc, char** argv) {
         teleop_stale_latest_stamp_ns = 0;
         clear_teleop_wait_log();
         teleop_running_started = false;
-        obs_builder.Reset();
-        token_transition_remaining = token_transition_ticks;
         if (teleop_yaw_offset_compensation) {
           std::fprintf(stderr,
                        "[teleop] reconnected: segment_yaw_offset_deg=%.3f\n",
@@ -3357,6 +3363,7 @@ int main(int argc, char** argv) {
         if (teleop_input_paused && teleop_hold_valid) {
           tokenizer_slice = teleop_hold_slice;
           teleop_tokenizer_ok = true;
+          teleop_holding_last_command = true;
           teleop_status = a3_deploy::A3TeleopTokenizerStatus::kRunning;
         } else if (!teleop_input_paused && teleop_enabled) {
           if (!teleop_yaw_offset_valid && teleop_has_latest &&
@@ -3370,8 +3377,6 @@ int main(int argc, char** argv) {
             teleop_yaw_offset_valid = true;
             active_ta_reference.ResetToLatestFrame();
             teleop_running_started = false;
-            obs_builder.Reset();
-            token_transition_remaining = token_transition_ticks;
             if (teleop_yaw_offset_compensation) {
               std::fprintf(stderr,
                            "[teleop] initial segment_yaw_offset_deg=%.3f\n",
@@ -3425,7 +3430,7 @@ int main(int argc, char** argv) {
               active_teleop_source, tokenizer_slice);
         } else if (!teleop_holding_last_command) {
           if (!teleop_running_started) {
-            obs_builder.Reset();
+            arm_teleop_transition();
             teleop_running_started = true;
           }
           clear_teleop_wait_log();
@@ -3480,8 +3485,6 @@ int main(int argc, char** argv) {
           smpl_stale_latest_update_ns = 0;
           clear_teleop_wait_log();
           smpl_running_started = false;
-          obs_builder.Reset();
-          token_transition_remaining = token_transition_ticks;
           if (teleop_yaw_offset_compensation) {
             std::fprintf(stderr,
                          "[teleop] smpl reconnected: yaw_offset_deg=%.3f\n",
@@ -3508,8 +3511,6 @@ int main(int argc, char** argv) {
             smpl_yaw_offset_valid = true;
             smpl_zmq_source.ResetPlaybackToLatestWindow();
             smpl_running_started = false;
-            obs_builder.Reset();
-            token_transition_remaining = token_transition_ticks;
             if (teleop_yaw_offset_compensation) {
               std::fprintf(stderr,
                            "[teleop] smpl initial yaw_offset_deg=%.3f\n",
@@ -3539,7 +3540,7 @@ int main(int argc, char** argv) {
 
         if (smpl_tokenizer_ok && !smpl_holding_last_command) {
           if (!smpl_running_started) {
-            obs_builder.Reset();
+            arm_teleop_transition();
             smpl_running_started = true;
           }
           clear_teleop_wait_log();
